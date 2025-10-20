@@ -279,15 +279,20 @@ def main():
     4. Descarga PDFs en paralelo mostrando una barra de progreso única.
     """
     print("🔍 Cargando tabla CMF...")
+
+    # 🧱 Asegurar que la carpeta de salida exista antes de cualquier descarga
+    os.makedirs(OUT_ROOT, exist_ok=True)
+
+    # 🔹 Descarga y parseo de la página principal
     soup = fetch_html()
 
-    # Busca la tabla principal que contiene los RIV
+    # 🔹 Buscar la tabla que contiene los Reglamentos Internos Vigentes
     tbl, headers = find_table(soup)
     if tbl is None:
         print("❌ No se encontró la tabla de reglamentos.")
         return
 
-    # Determina la posición de las columnas clave
+    # 🔹 Identificar las columnas clave (RIV, RUN, ADMIN, FONDO)
     cols = {
         "riv": get_col_idx(headers, TARGET_HEADER),
         "run": get_col_idx(headers, RUN_HEADER),
@@ -295,34 +300,27 @@ def main():
         "fondo": get_col_idx(headers, FONDO_HEADER),
     }
 
-    # Extrae la lista de elementos (cada PDF con su admin y fondo)
+    # 🔹 Extraer las filas con los enlaces a los PDFs
     items = extract_items(tbl, cols)
     print(f"📄 PDFs detectados: {len(items)}")
-
     if not items:
         return
 
-    os.makedirs(OUT_ROOT, exist_ok=True)
+    # 🔹 Control de descargas concurrentes
     finished_admins = set()
-
-    # ----------------------------------------------------------
-    # ✅ Descarga concurrente con barra única (una sola línea)
-    # ----------------------------------------------------------
     with ThreadPoolExecutor(max_workers=MAX_WORKERS) as ex:
         futures = [ex.submit(download_pdf, it) for it in items]
 
-        # Creamos la barra de progreso controlada manualmente
         with tqdm(total=len(futures), ncols=90,
                   bar_format="⏳ Descargando PDFs: {percentage:3.0f}%|{bar}| {n_fmt}/{total_fmt}") as pbar:
             for f in as_completed(futures):
                 admin, ok = f.result()
-                pbar.update(1)  # actualiza la barra sin crear nuevas líneas
+                pbar.update(1)
                 if ok and admin not in finished_admins:
-                    tqdm.write(f"✅ {normalize(admin)} completado")  # imprime abajo del progreso
+                    tqdm.write(f"✅ {normalize(admin)} completado")
                     finished_admins.add(admin)
 
     print("\n🎯 Descarga completada con éxito.")
-
 # ==========================================================
 # ▶️ EJECUCIÓN DIRECTA
 # ==========================================================

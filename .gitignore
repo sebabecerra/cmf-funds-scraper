@@ -1,3 +1,69 @@
-*.pdf
-# Ignorar entorno virtual
+# ==========================================================
+# 🧹 Archivos y carpetas temporales / locales
+# ==========================================================
+
+# Entorno virtual
 .venv/
+venv/
+
+# Archivos compilados de Python
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Archivos temporales del sistema operativo
+.DS_Store
+Thumbs.db
+
+# Archivos de logs, dumps y caches
+*.log
+*.tmp
+*.bak
+*.swp
+
+# ==========================================================
+# 📦 Datos generados por el scraper
+# ==========================================================
+
+# PDFs descargados desde la CMF
+data/
+rfm_pdfs/
+*.pdf
+
+# Copias HTML locales
+cont_dump.html
+tabla.html
+
+# Archivos de salida o respaldo
+administradoras_unicas.txt
+
+# ==========================================================
+# 🧠 Configuración de IDEs / entornos
+# ==========================================================
+
+# VSCode
+.vscode/
+
+# PyCharm / JetBrains
+.idea/
+
+# Jupyter Notebooks (checkpoints)
+.ipynb_checkpoints/
+
+# ==========================================================
+# 🔒 Credenciales o configuraciones privadas
+# ==========================================================
+
+# Archivos con claves o tokens (si los agregas más adelante)
+.env
+*.env
+secrets.json
+
+# ==========================================================
+# 🧾 Archivos de entorno y dependencias
+# ==========================================================
+
+# Si generas estos automáticamente
+Pipfile
+Pipfile.lock
+poetry.lock
