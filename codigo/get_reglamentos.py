@@ -13,7 +13,8 @@ import requests
 from bs4 import BeautifulSoup
 
 URL = "https://www.cmfchile.cl/institucional/inc/deposito_fondos_mutuos.php"
-OUT_ROOT = os.path.abspath("/content/drive/MyDrive/Reglamentos_CMF/rfm_pdfs")
+#OUT_ROOT = os.path.abspath("/content/drive/MyDrive/Reglamentos_CMF/rfm_pdfs")
+OUT_ROOT = os.path.abspath("./rfm_pdfs")
 HEADERS = {"User-Agent": "Mozilla/5.0", "Referer": URL}
 
 TARGET_HEADER = "Reglamento Interno Vigente"
