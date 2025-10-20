@@ -1,13 +1,23 @@
-# ==========================================================
-# CMF scraper — RIV por Administradora (versión rápida y silenciosa)
-# ==========================================================
-# - Descarga concurrente (ThreadPoolExecutor)
-# - Conexiones persistentes (requests.Session)
-# - Reintentos automáticos
-# - Solo imprime cuando una AGF completa sus descargas
-# - No muestra barra ni contador de tqdm
-# ==========================================================
+"""
+CMF Scraper — Descarga de Reglamentos Internos Vigentes (RIV) agrupados por Administradora (AGF)
+===============================================================================================
 
+🧩 Propósito:
+Descargar automáticamente los archivos PDF de “Reglamento Interno Vigente” (RIV) desde la CMF,
+clasificándolos en carpetas por Administradora General de Fondos (AGF).
+
+🎯 Objetivos:
+- Mostrar una sola barra de progreso viva (no múltiples líneas)
+- Imprimir solo un mensaje ✅ por cada AGF completada
+- Mantener un rendimiento alto y código totalmente comentado
+
+📦 Dependencias:
+    pip install requests beautifulsoup4 lxml tqdm
+"""
+
+# ==========================================================
+# 📚 IMPORTS
+# ==========================================================
 import os
 import re
 import time
@@ -19,8 +29,11 @@ import requests
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 from bs4 import BeautifulSoup
+from tqdm import tqdm
 
-# ----------------------- CONFIGURACIÓN GLOBAL -----------------------
+# ==========================================================
+# ⚙️ CONFIGURACIÓN GLOBAL
+# ==========================================================
 
 URL = "https://www.cmfchile.cl/institucional/inc/deposito_fondos_mutuos.php"
 HEADERS = {"User-Agent": "Mozilla/5.0", "Referer": URL}
@@ -29,17 +42,19 @@ OUT_ROOT = os.path.abspath("./rfm_pdfs")
 TARGET_HEADER = "Reglamento Interno Vigente"
 RUN_HEADER, ADMIN_HEADER, FONDO_HEADER = "RUN del Fondo", "Nombre Administradora", "Nombre del Fondo"
 
-MAX_WORKERS = 10        # Número de hilos paralelos
-REQUEST_PAUSE_S = 0.15  # Pausa mínima entre descargas (para no saturar servidor)
+MAX_WORKERS = 10        # Hilos paralelos
+REQUEST_PAUSE_S = 0.1   # Pausa entre descargas
 
-# ----------------------- SESIÓN HTTP OPTIMIZADA -----------------------
+# ==========================================================
+# 🌐 SESIÓN HTTP PERSISTENTE
+# ==========================================================
 
 def build_session() -> requests.Session:
     """
-    Crea una sesión HTTP persistente con:
-    - Pool de conexiones (mantiene hasta MAX_WORKERS activas)
-    - Reintentos automáticos ante errores comunes (429, 5xx)
-    - Reutilización de TCP (reduce tiempos de handshake)
+    Crea una sesión HTTP compartida con:
+    - Reintentos automáticos ante errores temporales
+    - Reutilización de conexiones (Keep-Alive)
+    - Pool de conexiones concurrentes
     """
     session = requests.Session()
     retry = Retry(
@@ -55,10 +70,12 @@ def build_session() -> requests.Session:
 
 SESSION = build_session()
 
-# ----------------------- FUNCIONES AUXILIARES -----------------------
+# ==========================================================
+# 🧹 FUNCIONES AUXILIARES DE TEXTO
+# ==========================================================
 
 def normalize(s: str) -> str:
-    """Convierte texto a MAYÚSCULAS sin tildes ni símbolos (para carpetas)."""
+    """Convierte texto a MAYÚSCULAS, elimina tildes y símbolos (para nombres de carpetas)."""
     if not s:
         return "_SIN_NOMBRE"
     s = unicodedata.normalize("NFKD", s)
@@ -67,28 +84,30 @@ def normalize(s: str) -> str:
     return re.sub(r"\s+", " ", s).strip().upper()
 
 def sanitize_filename(s: str) -> str:
-    """Limpia caracteres ilegales en nombres de archivo."""
+    """Elimina caracteres ilegales en nombres de archivo y acorta longitud."""
     s = unicodedata.normalize("NFKD", str(s))
     s = re.sub(r'[\\/:*?"<>|\r\n\t]+', "_", s)
     s = re.sub(r"\s+", " ", s).strip()
     return (s or "archivo")[:100]
 
 def abs_url(u: str) -> str:
-    """Convierte URLs relativas o con esquema faltante en absolutas."""
+    """Convierte URL relativa o parcial en absoluta."""
     if u.startswith("//"): return "https:" + u
     if u.startswith("/"):  return urljoin(URL, u)
     return u
 
-# ----------------------- SCRAPER HTML -----------------------
+# ==========================================================
+# 🔍 SCRAPER HTML
+# ==========================================================
 
 def fetch_html() -> BeautifulSoup:
-    """Descarga y parsea el HTML de la CMF."""
+    """Descarga y parsea el HTML principal desde la CMF."""
     r = SESSION.get(URL, timeout=60)
     r.raise_for_status()
     return BeautifulSoup(r.text, "lxml")
 
 def find_table(soup: BeautifulSoup):
-    """Ubica la tabla que contiene la columna 'Reglamento Interno Vigente'."""
+    """Busca la tabla que contiene el encabezado de 'Reglamento Interno Vigente'."""
     for tbl in soup.find_all("table"):
         ths = [th.get_text(strip=True).lower() for th in tbl.find_all("th")]
         if any(TARGET_HEADER.lower() in h for h in ths):
@@ -96,31 +115,29 @@ def find_table(soup: BeautifulSoup):
     return None, []
 
 def get_col_idx(labels, text):
-    """Devuelve el índice de columna que contiene cierto texto."""
+    """Devuelve el índice de una columna según su encabezado."""
     for i, h in enumerate(labels):
         if text.lower() in h:
             return i
     return None
 
-# ----------------------- EXTRACCIÓN DE ÍTEMS -----------------------
+# ==========================================================
+# 📋 EXTRACCIÓN DE ÍTEMS (URLs, RUN, ADMIN, FONDO)
+# ==========================================================
 
 def extract_items(tbl, cols):
-    """
-    Extrae todos los enlaces PDF junto con RUN, ADMIN y FONDO.
-    Devuelve una lista de diccionarios con esta información.
-    """
+    """Extrae de la tabla todas las URLs a PDF junto con metadatos asociados."""
     items, seen = [], set()
     for tr in tbl.find_all("tr")[1:]:
         tds = tr.find_all("td")
         if len(tds) < 3:
             continue
-
         riv = tds[cols["riv"]]
         run = tds[cols["run"]].get_text(strip=True) if cols["run"] else ""
         admin = tds[cols["admin"]].get_text(strip=True) if cols["admin"] else ""
         fondo = tds[cols["fondo"]].get_text(strip=True) if cols["fondo"] else ""
 
-        # Buscar cualquier enlace .pdf
+        # Encuentra todos los enlaces .pdf dentro del HTML
         hrefs = re.findall(r"['\"]([^'\"]+\.pdf)['\"]", riv.decode_contents())
         for h in hrefs:
             u = abs_url(h)
@@ -129,12 +146,14 @@ def extract_items(tbl, cols):
                 seen.add(u)
     return items
 
-# ----------------------- DESCARGA DE PDFs -----------------------
+# ==========================================================
+# 💾 DESCARGA DE PDFs (EN PARALELO)
+# ==========================================================
 
 def download_pdf(item):
     """
     Descarga un PDF individual.
-    Se ejecuta en paralelo desde un ThreadPoolExecutor.
+    Retorna (nombre_admin, True/False) según éxito.
     """
     u = item["url"]
     run, admin, fondo = item["run"], item["admin"], item["fondo"]
@@ -161,12 +180,16 @@ def download_pdf(item):
     except Exception:
         return admin, False
 
-# ----------------------- FUNCIÓN PRINCIPAL -----------------------
+# ==========================================================
+# 🧠 FUNCIÓN PRINCIPAL
+# ==========================================================
 
 def main():
+    """Orquesta el scraping, parsing y descarga concurrente con barra única."""
     print("🔍 Cargando tabla CMF...")
     soup = fetch_html()
 
+    # Localiza la tabla principal
     tbl, headers = find_table(soup)
     if tbl is None:
         print("❌ No se encontró la tabla de reglamentos.")
@@ -188,18 +211,28 @@ def main():
     os.makedirs(OUT_ROOT, exist_ok=True)
     finished_admins = set()
 
-    # Descarga concurrente sin barra tqdm visible
+    # ----------------------------------------------------------
+    # ✅ Barra única controlada manualmente (sin líneas repetidas)
+    # ----------------------------------------------------------
     with ThreadPoolExecutor(max_workers=MAX_WORKERS) as ex:
         futures = [ex.submit(download_pdf, it) for it in items]
-        for f in as_completed(futures):
-            admin, ok = f.result()
-            if ok and admin not in finished_admins:
-                print(f"✅ {normalize(admin)} completado")
-                finished_admins.add(admin)
 
-    print("🎯 Descarga completada.")
+        # Creamos la barra de progreso vacía
+        with tqdm(total=len(futures), ncols=90,
+                  bar_format="⏳ Descargando PDFs: {percentage:3.0f}%|{bar}| {n_fmt}/{total_fmt}") as pbar:
+            for f in as_completed(futures):
+                admin, ok = f.result()
+                # Actualiza la barra sin crear líneas nuevas
+                pbar.update(1)
+                # Imprime abajo solo cuando se termina una AGF completa
+                if ok and admin not in finished_admins:
+                    tqdm.write(f"✅ {normalize(admin)} completado")
+                    finished_admins.add(admin)
 
-# ----------------------- EJECUCIÓN -----------------------
+    print("\n🎯 Descarga completada con éxito.")
 
+# ==========================================================
+# ▶️ EJECUCIÓN
+# ==========================================================
 if __name__ == "__main__":
     main()
