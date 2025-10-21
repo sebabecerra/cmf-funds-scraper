@@ -321,33 +321,88 @@ def descargar_folletos_por_run(run: str, tipo: str):
     os.makedirs(dest_dir, exist_ok=True)
 
     # Barra de progreso por RUN (una sola línea viva); mensajes de archivo con tqdm.write
-    for (run_fondo, serie, rut_admin) in tqdm(triples, desc=f"{tipo.upper()} {run}", ncols=90):
+    for (run_fondo, serie, rut_admin) in triples:
         ok = download_folleto(session, run_fondo, serie, rut_admin, dest_dir)
         if ok:
-            tqdm.write(f"✅ {serie}.pdf descargado")
+            print(f"  • {serie}.pdf descargado correctamente")
         time.sleep(PAUSE_S)
 
-    print(f"🏁 RUN {run} completado → {dest_dir}")
+    print(f"✅ RUN {run} ({tipo.upper()}) completado con éxito.")
 
 
-def descargar_folletos_desde_runs(runs: list[str], tipo: str):
+# ==========================================================
+# ⚡ OPTIMIZACIÓN: DESCARGA PARALELA DE RUNS (ThreadPoolExecutor)
+# ==========================================================
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import datetime
+
+def descargar_folletos_desde_runs(runs: list[str], tipo: str = "FM", max_workers: int = 4):
     """
-    Punto de entrada de alto nivel cuando YA tienes la lista de RUNs.
-    - Itera por cada RUN y llama al descargador por RUN.
-    - `tipo` ∈ {'fm','fi','finr'} para enrutar correctamente a CMF y a la carpeta.
+    Punto de entrada optimizado y detallado:
+      - Descarga folletos en paralelo por RUN (multi-thread seguro).
+      - Muestra progreso en consola con métricas, tiempos y totales.
+      - Evita repetir descargas ya existentes.
+
+    Args:
+        runs (list[str]): Lista de RUNs (strings o ints).
+        tipo (str): Tipo de fondo ('FM', 'FI', 'FINR') — usado para carpetas y API CMF.
+        max_workers (int): Número de hilos concurrentes (4 recomendado).
     """
     if not runs:
-        print(f"⚠️ Lista de RUN vacía para tipo {tipo.upper()}.")
+        print(f"⚠️ Lista de RUN vacía para tipo {tipo.upper()}. Nada que hacer.")
         return
-    print(f"\n🚀 Iniciando descargas para {len(runs)} fondos tipo {tipo.upper()} ...")
-    for run in runs:
-        try:
-            descargar_folletos_por_run(str(run), tipo)
-        except Exception as e:
-            print(f"❌ Error en RUN {run}: {e}")
-            continue
-    print(f"\n🎯 Descargas completadas para tipo {tipo.upper()}.")
 
+    tipo_uc = tipo.upper().strip()
+    print(f"\n🚀 Iniciando descargas paralelas para {len(runs)} fondos tipo {tipo_uc}")
+    print(f"🧵 Máximo de hilos concurrentes: {max_workers}")
+    print(f"📅 Inicio: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
+    print("──────────────────────────────────────────────────────────────")
+
+    # --- Filtrado de RUNs ya descargados ---
+    pendientes = []
+    omitidos = 0
+    for run in runs:
+        dest_dir = os.path.join(OUT_ROOT, tipo_uc, str(run))
+        if os.path.exists(dest_dir) and any(f.endswith(".pdf") for f in os.listdir(dest_dir)):
+            tqdm.write(f"⏩ RUN {run} ya descargado previamente (omitido).")
+            omitidos += 1
+        else:
+            pendientes.append(run)
+
+    print(f"📊 {len(pendientes)} RUN pendientes / {omitidos} omitidos por existir.")
+    if not pendientes:
+        print(f"✅ Todos los RUNs de tipo {tipo_uc} ya estaban descargados.")
+        return
+
+    # --- Ejecución en paralelo ---
+    inicio_global = time.time()
+    completados, errores = 0, 0
+
+    with ThreadPoolExecutor(max_workers=max_workers) as executor:
+        futures = {executor.submit(descargar_folletos_por_run, run, tipo): run for run in pendientes}
+
+        for future in as_completed(futures):
+            run = futures[future]
+            inicio_run = time.time()
+            try:
+                future.result()
+                duracion = time.time() - inicio_run
+                tqdm.write(f"✅ RUN {run} completado en {duracion:.1f}s")
+                completados += 1
+            except Exception as e:
+                tqdm.write(f"❌ Error en RUN {run}: {e}")
+                errores += 1
+
+    # --- Resumen final ---
+    dur_total = time.time() - inicio_global
+    print("\n──────────────────────────────────────────────────────────────")
+    print(f"🏁 Descargas finalizadas para tipo {tipo_uc}")
+    print(f"📦 RUNs procesados correctamente: {completados}")
+    print(f"⚠️ RUNs con error: {errores}")
+    print(f"⏩ RUNs omitidos (ya descargados): {omitidos}")
+    print(f"⏱️ Tiempo total de ejecución: {dur_total/60:.2f} min")
+    print("📅 Fin:", datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
+    print("──────────────────────────────────────────────────────────────\n")
 
 # ============================================================================
 # ▶️ BLOQUE PRINCIPAL — ORQUESTACIÓN END-TO-END
